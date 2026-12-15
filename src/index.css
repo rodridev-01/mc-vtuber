@@ -1,0 +1,9 @@
+body.obs-mode,
+body.obs-mode #root,
+body.obs-mode .viewer-stage {
+  background: transparent !important;
+  background-image: none !important;
+  overflow: hidden !important;
+  margin: 0 !important;
+  padding: 0 !important;
+}

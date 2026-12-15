@@ -47,9 +47,15 @@ export const CAMERA_PRESETS = {
   }
 };
 
-export function getObsShareUrl() {
+export function getObsShareUrl(settings = {}) {
   if (typeof window === 'undefined') return '';
   const url = new URL(window.location.href);
   url.searchParams.set('obs', '1');
+  if (settings.username) {
+    url.searchParams.set('user', settings.username.trim());
+  }
+  if (settings.fullBodyView) {
+    url.searchParams.set('full', '1');
+  }
   return url.toString();
 }
