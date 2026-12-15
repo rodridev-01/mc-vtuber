@@ -1,0 +1,262 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { SkinViewer } from 'skinview3d';
+import { CAMERA_PRESETS, getObsShareUrl } from './constants/vtuberConfig';
+import { loadSettings, saveSettings } from './utils/storage';
+import {
+  applyCameraPreset,
+  enhanceSceneLighting,
+  ensureMouthMesh,
+  syncNameTag
+} from './utils/avatarRig';
+import { useAudioLevel } from './hooks/useAudioLevel';
+import { useFaceTracker } from './hooks/useFaceTracker';
+import { ControlPanel } from './components/ControlPanel';
+import { AvatarStage } from './components/AvatarStage';
+
+function isObsParamEnabled() {
+  if (typeof window === 'undefined') return false;
+  const params = new URLSearchParams(window.location.search);
+  return params.get('obs') === '1' || params.get('obs') === 'true';
+}
+
+export default function App() {
+  const initialSettingsRef = useRef(null);
+  if (!initialSettingsRef.current) {
+    initialSettingsRef.current = loadSettings();
+  }
+
+  const canvasRef = useRef(null);
+  const videoRef = useRef(null);
+  const viewerRef = useRef(null);
+  const uploadedSkinUrlRef = useRef(null);
+
+  const [settings, setSettings] = useState(initialSettingsRef.current);
+  const [usernameInput, setUsernameInput] = useState(
+    initialSettingsRef.current.username ?? ''
+  );
+  const [obsMode, setObsMode] = useState(() => isObsParamEnabled());
+  const [statusMsg, setStatusMsg] = useState('');
+
+  const settingsRef = useRef(settings);
+  useEffect(() => {
+    settingsRef.current = settings;
+    saveSettings(settings);
+  }, [settings]);
+
+  const { micStatus, audioLevelRef, startAudio, stopAudio } = useAudioLevel({
+    onStatus: setStatusMsg
+  });
+
+  const {
+    camStatus,
+    startCamera,
+    calibrateCenter,
+    resetCalibration,
+    syncMouthMesh
+  } = useFaceTracker({
+    viewerRef,
+    videoRef,
+    settingsRef,
+    audioLevelRef,
+    micActive: micStatus === 'active',
+    onStatus: setStatusMsg
+  });
+
+  useEffect(() => {
+    const prevHtmlBg = document.documentElement.style.background;
+    const prevBodyBg = document.body.style.background;
+    const targetBg = obsMode ? 'transparent' : '#121217';
+
+    document.documentElement.style.background = targetBg;
+    document.body.style.background = targetBg;
+
+    return () => {
+      document.documentElement.style.background = prevHtmlBg;
+      document.body.style.background = prevBodyBg;
+    };
+  }, [obsMode]);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+
+    let cancelled = false;
+    const viewer = new SkinViewer({
+      canvas,
+      width: CAMERA_PRESETS.halfBody.width,
+      height: CAMERA_PRESETS.halfBody.height,
+      alpha: true
+    });
+
+    enhanceSceneLighting(viewer);
+    applyCameraPreset(viewer, settingsRef.current.fullBodyView);
+
+    const head = viewer.playerObject?.skin?.head;
+    if (head) {
+      ensureMouthMesh(
+        head,
+        settingsRef.current.mouthOffsetY,
+        settingsRef.current.mouthOffsetZ
+      );
+    }
+
+    syncNameTag(
+      viewer,
+      settingsRef.current.username,
+      settingsRef.current.nametagEnabled
+    );
+
+    if (!cancelled) {
+      viewerRef.current = viewer;
+      syncMouthMesh();
+    }
+
+    return () => {
+      cancelled = true;
+      viewerRef.current = null;
+      if (uploadedSkinUrlRef.current) {
+        URL.revokeObjectURL(uploadedSkinUrlRef.current);
+        uploadedSkinUrlRef.current = null;
+      }
+      try {
+        viewer.dispose();
+      } catch {
+      }
+    };
+  }, [syncMouthMesh]);
+
+  useEffect(() => {
+    applyCameraPreset(viewerRef.current, settings.fullBodyView);
+  }, [settings.fullBodyView]);
+
+  useEffect(() => {
+    const activeName = settings.username || usernameInput;
+    syncNameTag(viewerRef.current, activeName, settings.nametagEnabled);
+  }, [settings.username, settings.nametagEnabled, usernameInput]);
+
+  useEffect(() => {
+    if (!obsMode) return;
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        setObsMode(false);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [obsMode]);
+
+  const updateSetting = useCallback((key, value) => {
+    setSettings((prev) => ({ ...prev, [key]: value }));
+  }, []);
+
+  const handleUsernameChange = useCallback((nextName) => {
+    setUsernameInput(nextName);
+  }, []);
+
+  const handleSkinUpload = useCallback(
+    async (e) => {
+      const file = e.target.files?.[0];
+      const viewer = viewerRef.current;
+      if (!file || !viewer) return;
+
+      if (uploadedSkinUrlRef.current) {
+        URL.revokeObjectURL(uploadedSkinUrlRef.current);
+      }
+
+      const objectUrl = URL.createObjectURL(file);
+      uploadedSkinUrlRef.current = objectUrl;
+      setStatusMsg('Cargando skin local...');
+
+      try {
+        await viewer.loadSkin(objectUrl);
+        syncMouthMesh();
+        syncNameTag(
+          viewer,
+          settingsRef.current.username || usernameInput,
+          settingsRef.current.nametagEnabled
+        );
+        setStatusMsg(`Skin cargada: ${file.name}`);
+      } catch {
+        setStatusMsg('No se pudo cargar el archivo de skin.');
+      } finally {
+        e.target.value = '';
+      }
+    },
+    [syncMouthMesh, usernameInput]
+  );
+
+  const handleLoadUsername = useCallback(
+    async (e) => {
+      e.preventDefault();
+      const clean = usernameInput.trim();
+      const viewer = viewerRef.current;
+      if (!clean || !viewer) return;
+
+      updateSetting('username', clean);
+      setStatusMsg('Cargando skin...');
+
+      try {
+        await viewer.loadSkin(
+          `https://mineskin.eu/skin/${encodeURIComponent(clean)}`
+        );
+        syncMouthMesh();
+        syncNameTag(viewer, clean, settingsRef.current.nametagEnabled);
+        setStatusMsg(`Skin cargada: ${clean}`);
+      } catch {
+        setStatusMsg('No se pudo cargar la skin de ese usuario.');
+      }
+    },
+    [syncMouthMesh, updateSetting, usernameInput]
+  );
+
+  const handleCopyObsUrl = useCallback(async () => {
+    const shareUrl = getObsShareUrl();
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      setStatusMsg(`URL OBS copiada: ${shareUrl}`);
+    } catch {
+      setStatusMsg(`Usa esta URL en OBS: ${shareUrl}`);
+    }
+  }, []);
+
+  return (
+    <div
+      style={{
+        display: 'grid',
+        gridTemplateColumns: obsMode ? '1fr' : '330px 1fr',
+        height: '100vh',
+        background: obsMode ? 'transparent' : '#121217',
+        color: '#f3f4f8',
+        fontFamily: 'system-ui, sans-serif'
+      }}
+    >
+      {!obsMode && (
+        <ControlPanel
+          username={usernameInput}
+          onUsernameChange={handleUsernameChange}
+          onSkinUpload={handleSkinUpload}
+          onLoadUsername={handleLoadUsername}
+          camStatus={camStatus}
+          onStartCamera={startCamera}
+          micStatus={micStatus}
+          onStartMic={startAudio}
+          onStopMic={stopAudio}
+          onCalibrate={calibrateCenter}
+          onResetCalibration={resetCalibration}
+          settings={settings}
+          onUpdateSetting={updateSetting}
+          onEnterObs={() => setObsMode(true)}
+          onCopyObsUrl={handleCopyObsUrl}
+          statusMsg={statusMsg}
+          videoRef={videoRef}
+        />
+      )}
+
+      <AvatarStage
+        canvasRef={canvasRef}
+        obsMode={obsMode}
+        onExitObs={() => setObsMode(false)}
+      />
+    </div>
+  );
+}
