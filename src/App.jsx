@@ -69,6 +69,11 @@ export default function App() {
     onStatus: setStatusMsg
   });
 
+  const micStatusRef = useRef(micStatus);
+  useEffect(() => {
+    micStatusRef.current = micStatus;
+  }, [micStatus]);
+
   const {
     camStatus,
     startCamera,
@@ -81,6 +86,7 @@ export default function App() {
     settingsRef,
     audioLevelRef,
     micActive: micStatus === 'active',
+    obsMode,
     onStatus: setStatusMsg
   });
 
@@ -89,6 +95,24 @@ export default function App() {
     autoMicAttemptedRef.current = true;
     startAudio().catch(() => {});
   }, [startAudio]);
+
+  useEffect(() => {
+    if (!urlOptsRef.current.mic || micStatus === 'active') return;
+
+    const handleFirstGesture = () => {
+      if (micStatusRef.current !== 'active') {
+        startAudio().catch(() => {});
+      }
+    };
+
+    window.addEventListener('pointerdown', handleFirstGesture, { once: true });
+    window.addEventListener('keydown', handleFirstGesture, { once: true });
+
+    return () => {
+      window.removeEventListener('pointerdown', handleFirstGesture);
+      window.removeEventListener('keydown', handleFirstGesture);
+    };
+  }, [micStatus, startAudio]);
 
   useEffect(() => {
     const prevHtmlBg = document.documentElement.style.background;

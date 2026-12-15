@@ -31,8 +31,14 @@ export function useAudioLevel({ onStatus }) {
   }, []);
 
   const startAudio = useCallback(async () => {
-    if (micStatus === 'active') return;
+    if (micStatus === 'active') return true;
     onStatus?.('');
+
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setMicStatus('error');
+      onStatus?.('Este entorno no permite acceso al micrófono.');
+      return false;
+    }
 
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
@@ -69,6 +75,10 @@ export function useAudioLevel({ onStatus }) {
       const sample = () => {
         if (!analyserRef.current || !dataArrayRef.current) return;
 
+        if (audioCtxRef.current?.state === 'suspended') {
+          audioCtxRef.current.resume().catch(() => {});
+        }
+
         analyserRef.current.getByteTimeDomainData(dataArrayRef.current);
 
         let sumSquares = 0;
@@ -83,10 +93,12 @@ export function useAudioLevel({ onStatus }) {
       };
 
       rafRef.current = requestAnimationFrame(sample);
+      return true;
     } catch {
       stopAudio();
       setMicStatus('error');
       onStatus?.('No se pudo acceder al micrófono.');
+      return false;
     }
   }, [micStatus, onStatus, stopAudio]);
 

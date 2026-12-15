@@ -10,6 +10,7 @@ export function useFaceTracker({
   settingsRef,
   audioLevelRef,
   micActive,
+  obsMode = false,
   onStatus
 }) {
   const landmarkerRef = useRef(null);
@@ -62,7 +63,7 @@ export function useFaceTracker({
     lastTimestampRef.current = 0;
 
     const tick = (now) => {
-      if (!runningRef.current && !micActive) {
+      if (!runningRef.current && !micActive && !obsMode) {
         rafRef.current = null;
         return;
       }
@@ -183,13 +184,13 @@ export function useFaceTracker({
     };
 
     rafRef.current = requestAnimationFrame(tick);
-  }, [audioLevelRef, micActive, settingsRef, videoRef, viewerRef]);
+  }, [audioLevelRef, micActive, obsMode, settingsRef, videoRef, viewerRef]);
 
   useEffect(() => {
-    if (micActive && !rafRef.current) {
+    if ((micActive || obsMode) && !rafRef.current) {
       startLoop();
     }
-  }, [micActive, startLoop]);
+  }, [micActive, obsMode, startLoop]);
 
   const startCamera = async () => {
     if (runningRef.current) return;
