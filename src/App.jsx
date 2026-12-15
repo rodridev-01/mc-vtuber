@@ -13,28 +13,50 @@ import { useFaceTracker } from './hooks/useFaceTracker';
 import { ControlPanel } from './components/ControlPanel';
 import { AvatarStage } from './components/AvatarStage';
 
-function isObsParamEnabled() {
-  if (typeof window === 'undefined') return false;
+function getUrlObsOptions() {
+  if (typeof window === 'undefined') {
+    return { obs: false, user: '', full: false, mic: false };
+  }
   const params = new URLSearchParams(window.location.search);
-  return params.get('obs') === '1' || params.get('obs') === 'true';
+  const obsParam = params.get('obs');
+  const fullParam = params.get('full');
+  const micParam = params.get('mic');
+
+  return {
+    obs: obsParam === '1' || obsParam === 'true',
+    user: (params.get('user') || '').trim(),
+    full: fullParam === '1' || fullParam === 'true',
+    mic: micParam === '1' || micParam === 'true'
+  };
 }
 
 export default function App() {
+  const urlOptsRef = useRef(null);
+  if (!urlOptsRef.current) {
+    urlOptsRef.current = getUrlObsOptions();
+  }
+
   const initialSettingsRef = useRef(null);
   if (!initialSettingsRef.current) {
-    initialSettingsRef.current = loadSettings();
+    const base = loadSettings();
+    initialSettingsRef.current = {
+      ...base,
+      ...(urlOptsRef.current.user ? { username: urlOptsRef.current.user } : {}),
+      ...(urlOptsRef.current.full ? { fullBodyView: true } : {})
+    };
   }
 
   const canvasRef = useRef(null);
   const videoRef = useRef(null);
   const viewerRef = useRef(null);
   const uploadedSkinUrlRef = useRef(null);
+  const autoMicAttemptedRef = useRef(false);
 
   const [settings, setSettings] = useState(initialSettingsRef.current);
   const [usernameInput, setUsernameInput] = useState(
     initialSettingsRef.current.username ?? ''
   );
-  const [obsMode, setObsMode] = useState(() => isObsParamEnabled());
+  const [obsMode, setObsMode] = useState(() => urlOptsRef.current.obs);
   const [statusMsg, setStatusMsg] = useState('');
 
   const settingsRef = useRef(settings);
@@ -61,6 +83,12 @@ export default function App() {
     micActive: micStatus === 'active',
     onStatus: setStatusMsg
   });
+
+  useEffect(() => {
+    if (!urlOptsRef.current.mic || autoMicAttemptedRef.current) return;
+    autoMicAttemptedRef.current = true;
+    startAudio().catch(() => {});
+  }, [startAudio]);
 
   useEffect(() => {
     const prevHtmlBg = document.documentElement.style.background;
@@ -100,15 +128,33 @@ export default function App() {
       );
     }
 
+    const initialUser = (settingsRef.current.username || '').trim();
     syncNameTag(
       viewer,
-      settingsRef.current.username,
-      settingsRef.current.nametagEnabled
+      initialUser,
+      settingsRef.current.nametagEnabled,
+      settingsRef.current.fullBodyView
     );
 
     if (!cancelled) {
       viewerRef.current = viewer;
       syncMouthMesh();
+    }
+
+    if (initialUser) {
+      viewer
+        .loadSkin(`https://mineskin.eu/skin/${encodeURIComponent(initialUser)}`)
+        .then(() => {
+          if (cancelled) return;
+          syncMouthMesh();
+          syncNameTag(
+            viewer,
+            initialUser,
+            settingsRef.current.nametagEnabled,
+            settingsRef.current.fullBodyView
+          );
+        })
+        .catch(() => {});
     }
 
     return () => {
@@ -120,8 +166,7 @@ export default function App() {
       }
       try {
         viewer.dispose();
-      } catch {
-      }
+      } catch {}
     };
   }, [syncMouthMesh]);
 
@@ -130,9 +175,28 @@ export default function App() {
   }, [settings.fullBodyView]);
 
   useEffect(() => {
-    const activeName = settings.username || usernameInput;
-    syncNameTag(viewerRef.current, activeName, settings.nametagEnabled);
-  }, [settings.username, settings.nametagEnabled, usernameInput]);
+    const activeName = (settings.username || usernameInput || '').trim();
+    syncNameTag(
+      viewerRef.current,
+      activeName,
+      settings.nametagEnabled,
+      settings.fullBodyView
+    );
+  }, [settings.username, settings.nametagEnabled, settings.fullBodyView, usernameInput]);
+
+  useEffect(() => {
+    const viewer = viewerRef.current;
+    if (!viewer) return;
+
+    applyCameraPreset(viewer, settingsRef.current.fullBodyView);
+    const activeName = (settingsRef.current.username || usernameInput || '').trim();
+    syncNameTag(
+      viewer,
+      activeName,
+      settingsRef.current.nametagEnabled,
+      settingsRef.current.fullBodyView
+    );
+  }, [obsMode, usernameInput]);
 
   useEffect(() => {
     if (!obsMode) return;
@@ -173,7 +237,8 @@ export default function App() {
         syncNameTag(
           viewer,
           settingsRef.current.username || usernameInput,
-          settingsRef.current.nametagEnabled
+          settingsRef.current.nametagEnabled,
+          settingsRef.current.fullBodyView
         );
         setStatusMsg(`Skin cargada: ${file.name}`);
       } catch {
@@ -200,7 +265,12 @@ export default function App() {
           `https://mineskin.eu/skin/${encodeURIComponent(clean)}`
         );
         syncMouthMesh();
-        syncNameTag(viewer, clean, settingsRef.current.nametagEnabled);
+        syncNameTag(
+          viewer,
+          clean,
+          settingsRef.current.nametagEnabled,
+          settingsRef.current.fullBodyView
+        );
         setStatusMsg(`Skin cargada: ${clean}`);
       } catch {
         setStatusMsg('No se pudo cargar la skin de ese usuario.');
@@ -210,7 +280,7 @@ export default function App() {
   );
 
   const handleCopyObsUrl = useCallback(async () => {
-    const shareUrl = getObsShareUrl();
+    const shareUrl = getObsShareUrl(settingsRef.current);
     try {
       await navigator.clipboard.writeText(shareUrl);
       setStatusMsg(`URL OBS copiada: ${shareUrl}`);

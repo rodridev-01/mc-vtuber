@@ -57,5 +57,8 @@ export function getObsShareUrl(settings = {}) {
   if (settings.fullBodyView) {
     url.searchParams.set('full', '1');
   }
+  if (settings.audioEnabled !== false) {
+    url.searchParams.set('mic', '1');
+  }
   return url.toString();
 }
